@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Mis Tareas — Organizador</title>
+<link rel="manifest" href="/manifest.json" />
+<style>
+  /* CSS sencillo y moderno */
+  :root{
+    --bg:#f6f8fa; --card:#ffffff; --accent:#0066ff; --muted:#6b7280;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  }
+  body{ margin:0; background:var(--bg); color:#111; }
+  header{ background:linear-gradient(90deg,#0b63ff33,#00d4ff22); padding:14px 20px; display:flex; align-items:center; gap:12px; }
+  header h1{ margin:0; font-size:18px; }
+  .container{ display:grid; grid-template-columns: 2fr 1fr; gap:16px; padding:18px; max-width:1100px; margin:18px auto;}
+  .card{ background:var(--card); border-radius:10px; padding:14px; box-shadow:0 2px 8px rgba(10,10,10,0.04); }
+  .board{ display:flex; flex-direction:column; gap:12px; }
+  .task{ display:flex; align-items:center; gap:10px; padding:8px; border-radius:8px; border:1px solid #eee;}
+  .task .title{ flex:1; }
+  .small{ font-size:13px; color:var(--muted); }
+  .controls{ display:flex; gap:8px; }
+  button{ border:0; background:var(--accent); color:white; padding:8px 10px; border-radius:8px; cursor:pointer; }
+  .btn-ghost{ background:transparent; color:var(--accent); border:1px solid #e7edff; }
+  input, select, textarea{ padding:8px; border-radius:8px; border:1px solid #e6e9ef; width:100%; box-sizing:border-box; }
+  .notes, .calendar{ display:flex; flex-direction:column; gap:8px; }
+  .note{ padding:8px; border-radius:8px; border:1px dashed #eee; }
+  .categories{ display:flex; gap:8px; flex-wrap:wrap;}
+  .chip{ padding:6px 10px; border-radius:999px; background:#f3f6ff; color:var(--accent); font-weight:600; cursor:pointer;}
+  footer.small{ text-align:center; margin-top:12px; color:var(--muted); }
+  .top-controls{ display:flex; gap:8px; align-items:center; margin-left:auto; }
+  @media (max-width:900px){ .container{ grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mis Tareas</h1>
+  <div class="top-controls">
+    <select id="modeSelect" title="Modo de almacenamiento">
+      <option value="local">Modo Offline (sin cuenta)</option>
+      <option value="firebase">Modo sincronizado (Firebase)</option>
+    </select>
+    <button id="signBtn" class="btn-ghost" style="display:none">Iniciar sesión</button>
+    <button id="exportBtn" class="btn-ghost">Exportar</button>
+    <button id="importBtn" class="btn-ghost">Importar</button>
+  </div>
+</header>
+
+<main class="container">
+  <section class="card board">
+    <h2>Tablero — Tareas pendientes</h2>
+
+    <div style="display:flex; gap:8px; align-items:center;">
+      <input id="taskTitle" placeholder="Título de la tarea (Ej: Preparar clase)" />
+      <select id="taskCategory"></select>
+      <input id="taskDue" type="date" style="width:150px"/>
+      <input id="taskReminder" type="datetime-local" style="width:220px"/>
+      <button id="addTask">Agregar</button>
+    </div>
+
+    <div id="tasksList" style="display:flex; flex-direction:column; gap:8px; margin-top:8px;"></div>
+    <div style="display:flex; gap:8px; margin-top:10px;">
+      <input id="newCategory" placeholder="Nueva categoría (Ej: Trabajo)" />
+      <button id="addCategory" class="btn-ghost">Agregar categoría</button>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card notes">
+      <h3>Notas rápidas</h3>
+      <textarea id="quickNote" rows="4" placeholder="Anota algo rápido..."></textarea>
+      <div style="display:flex; gap:8px;">
+        <button id="saveNote">Guardar nota</button>
+        <button id="clearNotes" class="btn-ghost">Borrar todo</button>
+      </div>
+      <div id="notesList" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;"></div>
+    </div>
+
+    <div class="card calendar" style="margin-top:12px;">
+      <h3>Calendario (vista mensual)</h3>
+      <div id="calendarControls" style="display:flex; gap:8px; align-items:center;">
+        <button id="prevMonth" class="btn-ghost">&lt;</button>
+        <div id="monthTitle" class="small"></div>
+        <button id="nextMonth" class="btn-ghost">&gt;</button>
+      </div>
+      <div id="calendarGrid" style="display:grid; grid-template-columns: repeat(7,1fr); gap:6px; margin-top:8px;"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+      <h3>Categorías</h3>
+      <div id="cats" class="categories"></div>
+      <div style="margin-top:8px;">
+        <label class="small">Modo recordatorios:</label>
+        <select id="reminderMode"><option value="local">Notificaciones navegador</option><option value="email">Recordatorios por correo</option></select>
+      </div>
+    </div>
+
+    <footer class="small card" style="margin-top:12px;">
+      Guardado en: <span id="storageInfo">localStorage</span>
+    </footer>
+  </aside>
+</main>
+
+<script>
+/* -----------------------
+  LOGICA PRINCIPAL (vanilla JS)
+   - Soporte para modo "local" y "firebase"
+   - Estructura de datos simple
+-------------------------*/
+
+const DEFAULT_CATEGORIES = ['Personal','Trabajo','Estudios'];
+let appState = {
+  tasks: [],        // {id,title,category,due,reminderISO,done,createdAt}
+  notes: [],        // {id,text,createdAt}
+  categories: [...DEFAULT_CATEGORIES],
+  mode: localStorage.getItem('mode') || 'local',
+  user: null
+};
+
+const $ = id => document.getElementById(id);
+
+// util
+const uid = ()=> Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+
+function saveLocal(){
+  localStorage.setItem('misTareas.data', JSON.stringify({tasks:appState.tasks,notes:appState.notes,categories:appState.categories}));
+  localStorage.setItem('mode', appState.mode);
+  document.getElementById('storageInfo').textContent = appState.mode === 'local' ? 'localStorage' : 'Firebase (conectado)';
+}
+
+function loadLocal(){
+  const raw = localStorage.getItem('misTareas.data');
+  if(raw) {
+    try {
+      const o = JSON.parse(raw);
+      appState.tasks = o.tasks || [];
+      appState.notes = o.notes || [];
+      appState.categories = o.categories || DEFAULT_CATEGORIES.slice();
+    } catch(e){ console.warn('parse error',e); }
+  }
+}
+
+function renderCategories(){
+  const sel = $('taskCategory');
+  sel.innerHTML = '';
+  appState.categories.forEach(c=>{
+    const opt = document.createElement('option'); opt.value=c; opt.textContent=c; sel.appendChild(opt);
+  });
+  const catsDiv = $('cats'); catsDiv.innerHTML='';
+  appState.categories.forEach(c=>{
+    const span = document.createElement('div'); span.className='chip'; span.textContent=c;
+    span.onclick = ()=>{ alert('Filtrado por: ' + c); /* se puede implementar filtro */ };
+    catsDiv.appendChild(span);
+  });
+}
+
+function renderTasks(){
+  const container = $('tasksList'); container.innerHTML='';
+  appState.tasks.sort((a,b)=> (a.done - b.done) || (new Date(a.due||0)-new Date(b.due||0)));
+  appState.tasks.forEach(t=>{
+    const div = document.createElement('div'); div.className='task';
+    const cb = document.createElement('input'); cb.type='checkbox'; cb.checked = !!t.done;
+    cb.onchange = ()=>{ t.done = cb.checked; saveAndRender(); }
+    const title = document.createElement('div'); title.className='title'; title.innerHTML = `<strong>${t.title}</strong><div class="small">${t.category} • ${t.due||''}</div>`;
+    const actions = document.createElement('div'); actions.className='controls';
+    const edit = document.createElement('button'); edit.className='btn-ghost'; edit.textContent='Editar';
+    edit.onclick = ()=> editTask(t.id);
+    const del = document.createElement('button'); del.className='btn-ghost'; del.textContent='Eliminar';
+    del.onclick = ()=>{ if(confirm('Eliminar tarea?')){ appState.tasks = appState.tasks.filter(x=>x.id!==t.id); saveAndRender(); } };
+    actions.appendChild(edit); actions.appendChild(del);
+    div.appendChild(cb); div.appendChild(title); div.appendChild(actions);
+    container.appendChild(div);
+  });
+}
+
+function renderNotes(){
+  const nl = $('notesList'); nl.innerHTML='';
+  appState.notes.slice().reverse().forEach(n=>{
+    const d = document.createElement('div'); d.className='note';
+    d.innerHTML = `<div class="small">${new Date(n.createdAt).toLocaleString()}</div><div>${n.text}</div>`;
+    nl.appendChild(d);
+  });
+}
+
+/* Simple calendario mensual: marca fechas con eventos (tasks con due) */
+let calDate = new Date();
+function renderCalendar(){
+  const grid = $('calendarGrid'); grid.innerHTML='';
+  const title = $('monthTitle'); const year = calDate.getFullYear(); const month = calDate.getMonth();
+  title.textContent = calDate.toLocaleString('es-CO',{month:'long', year:'numeric'});
+  const first = new Date(year, month, 1); const startDay = first.getDay(); // 0 dom
+  const daysInMonth = new Date(year, month+1, 0).getDate();
+  // draw blanks
+  for(let i=0;i<startDay;i++){ const cell=document.createElement('div'); cell.className='card small'; cell.style.opacity=0.4; grid.appendChild(cell); }
+  for(let d=1; d<=daysInMonth; d++){
+    const cell=document.createElement('div'); cell.className='card small'; 
+    const dateStr = new Date(year, month, d).toISOString().slice(0,10);
+    cell.innerHTML = `<strong>${d}</strong>`;
+    // mark events
+    const items = appState.tasks.filter(t=> t.due === dateStr);
+    if(items.length){
+      const badges = document.createElement('div'); badges.style.marginTop='6px';
+      items.forEach(it=>{
+        const span=document.createElement('div'); span.className='small'; span.textContent = `${it.category}: ${it.title}`; badges.appendChild(span);
+      });
+      cell.appendChild(badges);
+    }
+    grid.appendChild(cell);
+  }
+}
+
+/* actions */
+$('addTask').onclick = ()=>{
+  const title = $('taskTitle').value.trim(); if(!title) return alert('Escribe un título');
+  const category = $('taskCategory').value || 'Personal';
+  const due = $('taskDue').value || '';
+  const reminder = $('taskReminder').value ? new Date($('taskReminder').value).toISOString() : null;
+  const t = { id: uid(), title, category, due: due || null, reminderISO: reminder, done:false, createdAt:new Date().toISOString() };
+  appState.tasks.push(t);
+  $('taskTitle').value=''; $('taskDue').value=''; $('taskReminder').value='';
+  saveAndRender();
+};
+
+$('addCategory').onclick = ()=>{
+  const v = $('newCategory').value.trim(); if(!v) return;
+  if(!appState.categories.includes(v)) appState.categories.push(v);
+  $('newCategory').value='';
+  saveAndRender();
+};
+
+$('saveNote').onclick = ()=>{
+  const t = $('quickNote').value.trim(); if(!t) return;
+  appState.notes.push({id:uid(), text:t, createdAt:new Date().toISOString()});
+  $('quickNote').value='';
+  saveAndRender();
+};
+
+$('clearNotes').onclick = ()=>{
+  if(confirm('Borrar todas las notas?')){ appState.notes = []; saveAndRender(); }
+};
+
+$('exportBtn').onclick = ()=>{
+  const data = JSON.stringify({tasks:appState.tasks,notes:appState.notes,categories:appState.categories}, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'misTareas-export.json'; a.click(); URL.revokeObjectURL(url);
+};
+
+$('importBtn').onclick = ()=>{
+  const inp = document.createElement('input'); inp.type='file'; inp.accept='application/json';
+  inp.onchange = e=>{
+    const file = e.target.files[0]; if(!file) return;
+    const reader = new FileReader(); reader.onload = ev=>{
+      try{
+        const obj = JSON.parse(ev.target.result);
+        appState.tasks = obj.tasks || appState.tasks;
+        appState.notes = obj.notes || appState.notes;
+        appState.categories = obj.categories || appState.categories;
+        saveAndRender();
+        alert('Importado con éxito');
+      }catch(err){ alert('Archivo inválido'); }
+    }; reader.readAsText(file);
+  }; inp.click();
+};
+
+$('modeSelect').value = appState.mode;
+$('modeSelect').onchange = (e)=>{
+  appState.mode = e.target.value;
+  // mostrar botón sign cuando es firebase
+  document.getElementById('signBtn').style.display = appState.mode === 'firebase' ? 'inline-block' : 'none';
+  saveAndRender();
+};
+
+/* calendar controls */
+$('prevMonth').onclick = ()=>{ calDate = new Date(calDate.getFullYear(), calDate.getMonth()-1, 1); renderCalendar(); }
+$('nextMonth').onclick = ()=>{ calDate = new Date(calDate.getFullYear(), calDate.getMonth()+1, 1); renderCalendar(); }
+
+/* simple edit */
+function editTask(id){
+  const t = appState.tasks.find(x=>x.id===id);
+  if(!t) return;
+  const newTitle = prompt('Editar título', t.title); if(newTitle===null) return;
+  t.title = newTitle;
+  saveAndRender();
+}
+
+/* notification scheduler: revisa cada minuto y activa recordatorios locales */
+function startReminderChecker(){
+  setInterval(()=>{
+    const now = Date.now();
+    appState.tasks.forEach(t=>{
+      if(t.reminderISO && !t._reminded){
+        const time = new Date(t.reminderISO).getTime();
+        if(!isNaN(time) && time <= now){
+          // dependiendo del modo
+          if($('reminderMode').value === 'local'){
+            if("Notification" in window && Notification.permission === "granted"){
+              new Notification('Recordatorio: ' + t.title, { body: `${t.category} • ${t.due || ''}` });
+            } else {
+              console.log('Recordatorio:', t.title);
+            }
+          } else {
+            // email mode -> llamamos API que deberías exponer (ver sección Firebase Cloud Function)
+            // ejemplo: POST /sendReminder {email, task}
+            if(appState.mode === 'firebase' && appState.user && appState.user.email){
+              fetch('/.netlify/functions/sendReminder', {
+                method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({email:appState.user.email, task:t})
+              }).catch(()=>console.log('no se pudo enviar email (ejemplo)'));
+            }
+          }
+          t._reminded = true;
+        }
+      }
+    });
+    saveLocal(); // persistir flag _reminded
+  }, 30 * 1000); // cada 30s
+}
+
+/* Save & render */
+function saveAndRender(){
+  if(appState.mode === 'local'){
+    saveLocal();
+  } else {
+    // si estamos en modo firebase y hay usuario -> sincronizar (se implementa abajo)
+    if(window.firebase && appState.user){
+      // subir a Firestore en doc user.uid/appData
+      const db = firebase.firestore();
+      db.collection('users').doc(appState.user.uid).set({
+        tasks: appState.tasks,
+        notes: appState.notes,
+        categories: appState.categories,
+        updatedAt: new Date().toISOString()
+      }).catch(err=>console.error('firestore save',err));
+    } else {
+      saveLocal(); // fallback
+    }
+  }
+  renderCategories(); renderTasks(); renderNotes(); renderCalendar();
+}
+
+/* load */
+loadLocal();
+renderCategories(); renderTasks(); renderNotes(); renderCalendar();
+startReminderChecker();
+
+/* Notification permission prompt */
+if("Notification" in window && Notification.permission !== "granted"){
+  Notification.requestPermission().then(()=>{});
+}
+
+/* ---------------------------
+  OPTIONAL: Firebase Integration
+  - Insertar tu config de Firebase para habilitar:
+    - Autenticación (Auth)
+    - Firestore (sync)
+    - Cloud Function para correos (server)
+----------------------------*/
+const signBtn = $('signBtn');
+signBtn.onclick = async ()=>{
+  if(!window.firebase){ alert('Pega la config de Firebase en la página para habilitarlo.'); return; }
+  const provider = new firebase.auth.GoogleAuthProvider();
+  try{
+    const res = await firebase.auth().signInWithPopup(provider);
+    appState.user = res.user;
+    document.getElementById('storageInfo').textContent = `Firebase (${appState.user.email})`;
+    // cargar datos si existen
+    const db = firebase.firestore();
+    const doc = await db.collection('users').doc(appState.user.uid).get();
+    if(doc.exists){
+      const d = doc.data();
+      appState.tasks = d.tasks || appState.tasks;
+      appState.notes = d.notes || appState.notes;
+      appState.categories = d.categories || appState.categories;
+    } else {
+      // crear doc inicial
+      await db.collection('users').doc(appState.user.uid).set({tasks:appState.tasks, notes:appState.notes, categories:appState.categories, createdAt:new Date().toISOString()});
+    }
+    saveAndRender();
+  }catch(err){ console.error(err); alert('Error en login: ' + err.message); }
+};
+
+/* detect Firebase config placeholder: developer must paste firebase sdk and config at end of file */
+</script>
+
+<!-- Instrucciones: si vas a usar Firebase pega los scripts oficiales y tu configuración aquí -->
+<!-- EJEMPLO (si quieres usar Firebase, pega tu config): 
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+<script>
+  const firebaseConfig = {
+    apiKey: "TU_APIKEY",
+    authDomain: "TU_AUTHDOMAIN",
+    projectId: "TU_PROJECTID",
+    storageBucket: "TU_STORAGEBUCKET",
+    messagingSenderId: "TU_SENDERID",
+    appId: "TU_APPID"
+  };
+  firebase.initializeApp(firebaseConfig);
+</script>
+-->
+</body>
+</html>
